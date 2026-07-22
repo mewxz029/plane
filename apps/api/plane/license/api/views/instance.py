@@ -63,6 +63,8 @@ class InstanceEndpoint(BaseAPIView):
             POSTHOG_HOST,
             UNSPLASH_ACCESS_KEY,
             LLM_API_KEY,
+            IS_OIDC_ENABLED,
+            OIDC_DISPLAY_NAME,
         ) = get_configuration_value(
             [
                 {
@@ -122,6 +124,14 @@ class InstanceEndpoint(BaseAPIView):
                     "key": "LLM_API_KEY",
                     "default": os.environ.get("LLM_API_KEY", ""),
                 },
+                {
+                    "key": "IS_OIDC_ENABLED",
+                    "default": os.environ.get("IS_OIDC_ENABLED", "0"),
+                },
+                {
+                    "key": "OIDC_DISPLAY_NAME",
+                    "default": os.environ.get("OIDC_DISPLAY_NAME", "OIDC"),
+                },
             ]
         )
 
@@ -135,6 +145,8 @@ class InstanceEndpoint(BaseAPIView):
         data["is_gitea_enabled"] = IS_GITEA_ENABLED == "1"
         data["is_magic_login_enabled"] = ENABLE_MAGIC_LINK_LOGIN == "1"
         data["is_email_password_enabled"] = ENABLE_EMAIL_PASSWORD == "1"
+        data["is_oidc_enabled"] = IS_OIDC_ENABLED == "1"
+        data["oidc_display_name"] = str(OIDC_DISPLAY_NAME)
 
         # Github app name
         data["github_app_name"] = str(GITHUB_APP_NAME)

@@ -50,6 +50,11 @@ AUTHENTICATION_ERROR_CODES = {
     "GITLAB_OAUTH_PROVIDER_ERROR": 5121,
     "GITEA_OAUTH_PROVIDER_ERROR": 5123,
     "OAUTH_PROVIDER_UNVERIFIED_EMAIL": 5124,
+    # OIDC (generic OpenID Connect, e.g. Authentik) — numbers chosen clear of
+    # the 5104-5124 Oauth block tail and the 5150-5190 Admin block to avoid
+    # colliding with future upstream additions to either.
+    "OIDC_NOT_CONFIGURED": 5200,
+    "OIDC_OAUTH_PROVIDER_ERROR": 5201,
     # Reset Password
     "INVALID_PASSWORD_TOKEN": 5125,
     "EXPIRED_PASSWORD_TOKEN": 5130,
