@@ -43,7 +43,7 @@ class OIDCOauthInitiateSpaceEndpoint(View):
 
         try:
             state = uuid.uuid4().hex
-            provider = OIDCProvider(request=request, state=state)
+            provider = OIDCProvider(request=request, state=state, is_space=True)
             request.session["state"] = state
             auth_url = provider.get_auth_url()
             return HttpResponseRedirect(auth_url)
@@ -59,7 +59,6 @@ class OIDCCallbackSpaceEndpoint(View):
     def get(self, request):
         code = request.GET.get("code")
         state = request.GET.get("state")
-        session_host = request.session.get("host")
         next_path = request.session.get("next_path")
 
         if state != request.session.get("state", ""):
@@ -85,7 +84,7 @@ class OIDCCallbackSpaceEndpoint(View):
             return HttpResponseRedirect(url)
 
         try:
-            provider = OIDCProvider(request=request, code=code)
+            provider = OIDCProvider(request=request, code=code, is_space=True)
             user = provider.authenticate()
             # Login the user and record his device info
             user_login(request=request, user=user, is_space=True)

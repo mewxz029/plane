@@ -87,6 +87,16 @@ class TestOIDCProviderAuthUrl:
         assert query["state"] == ["my-state"]
         assert query["redirect_uri"] == ["http://testserver/auth/oidc/callback/"]
 
+    @pytest.mark.django_db
+    def test_space_flow_uses_space_callback_uri(self, rf):
+        _set_config()
+        request = rf.get("/auth/spaces/oidc/")
+
+        provider = OIDCProvider(request=request, state="my-state", is_space=True)
+        query = parse_qs(urlparse(provider.get_auth_url()).query)
+
+        assert query["redirect_uri"] == ["http://testserver/auth/spaces/oidc/callback/"]
+
 
 @pytest.mark.unit
 class TestOIDCProviderTokenExchange:

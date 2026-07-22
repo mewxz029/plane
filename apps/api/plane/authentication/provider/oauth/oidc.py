@@ -29,7 +29,7 @@ class OIDCProvider(OauthAdapter):
     provider = "oidc"
     scope = "openid email profile"
 
-    def __init__(self, request, code=None, state=None, callback=None):
+    def __init__(self, request, code=None, state=None, callback=None, is_space=False):
         (
             OIDC_URL_AUTHORIZE,
             OIDC_URL_TOKEN,
@@ -73,7 +73,12 @@ class OIDCProvider(OauthAdapter):
         client_id = OIDC_CLIENT_ID
         client_secret = OIDC_CLIENT_SECRET
 
-        redirect_uri = f"{'https' if request.is_secure() else 'http'}://{request.get_host()}/auth/oidc/callback/"
+        # Unlike the sibling providers (which hardcode the app callback and
+        # leave their space callback endpoints unreachable), the redirect URI
+        # is flow-specific so Spaces-initiated logins return to the space
+        # callback. Both URIs must be registered with the IdP.
+        callback_path = "/auth/spaces/oidc/callback/" if is_space else "/auth/oidc/callback/"
+        redirect_uri = f"{'https' if request.is_secure() else 'http'}://{request.get_host()}{callback_path}"
         url_params = {
             "client_id": client_id,
             "redirect_uri": redirect_uri,
