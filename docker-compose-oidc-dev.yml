@@ -1,0 +1,217 @@
+# PROTOTYPE / DEV ONLY — one-command local stack for testing Authentik OIDC SSO.
+#
+# Boots: Plane infra (tmpfs, disposable) + Plane API (code volume-mounted,
+# autoreload) + Authentik (blueprint-provisioned OAuth2 provider, admin
+# bootstrapped). Zero manual setup steps.
+#
+# Usage:
+#   docker compose -f docker-compose-oidc-dev.yml up --build
+#   # wait for healthy, then:
+#   #   Plane API      http://localhost:8000
+#   #   Authentik      http://localhost:9000  (akadmin / admin-local-dev)
+#   #   Plane god-mode admin@plane.local / admin-local-dev
+#   # login flow test: run `pnpm dev` for the web UI (localhost:3000), or hit
+#   #   http://localhost:8000/auth/oidc/ directly in a browser.
+#
+# Tear down (removes everything):
+#   docker compose -f docker-compose-oidc-dev.yml down -v
+#
+# Split-horizon URLs: the browser reaches Authentik at localhost:9000, while
+# the API container reaches it at authentik-server:9000. The three explicit
+# endpoint keys make this possible — authorize URL is browser-facing, token +
+# userinfo URLs are container-facing.
+
+services:
+  oidc-db:
+    image: postgres:15.7-alpine
+    networks: [oidc_dev]
+    environment:
+      POSTGRES_USER: plane
+      POSTGRES_PASSWORD: plane
+      POSTGRES_DB: plane
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plane -d plane"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  oidc-redis:
+    image: valkey/valkey:7.2.11-alpine
+    networks: [oidc_dev]
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  oidc-mq:
+    image: rabbitmq:3.13.6-management-alpine
+    networks: [oidc_dev]
+    environment:
+      RABBITMQ_DEFAULT_USER: plane
+      RABBITMQ_DEFAULT_PASS: plane
+      RABBITMQ_DEFAULT_VHOST: plane
+    tmpfs:
+      - /var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  oidc-minio:
+    image: minio/minio
+    networks: [oidc_dev]
+    environment:
+      MINIO_ROOT_USER: access-key
+      MINIO_ROOT_PASSWORD: secret-key
+    entrypoint: >
+      /bin/sh -c "
+      mkdir -p /export/uploads &&
+      minio server /export --console-address ':9090' &
+      sleep 3 &&
+      mc alias set local http://localhost:9000 access-key secret-key &&
+      mc mb local/uploads -p || true &&
+      tail -f /dev/null
+      "
+    tmpfs:
+      - /export
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  plane-api-dev:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile.dev
+      args:
+        DOCKER_BUILDKIT: 1
+    networks: [oidc_dev]
+    ports:
+      - "8000:8000"
+    environment:
+      DJANGO_SETTINGS_MODULE: plane.settings.production
+      DEBUG: "1"
+      SECRET_KEY: oidc-dev-secret-key
+      DATABASE_URL: postgresql://plane:plane@oidc-db:5432/plane
+      REDIS_URL: redis://oidc-redis:6379/
+      RABBITMQ_HOST: oidc-mq
+      RABBITMQ_USER: plane
+      RABBITMQ_PASSWORD: plane
+      RABBITMQ_VHOST: plane
+      AMQP_URL: amqp://plane:plane@oidc-mq:5672/plane
+      AWS_ACCESS_KEY_ID: access-key
+      AWS_SECRET_ACCESS_KEY: secret-key
+      AWS_S3_ENDPOINT_URL: http://oidc-minio:9000
+      AWS_S3_BUCKET_NAME: uploads
+      USE_MINIO: "1"
+      WEB_URL: http://localhost:8000
+      CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:3001,http://localhost:3002
+      # --- OIDC-only deployment flag set (per spec) ---
+      IS_OIDC_ENABLED: "1"
+      OIDC_DISPLAY_NAME: Authentik
+      # Browser-facing: the authorize redirect happens in the user's browser.
+      OIDC_URL_AUTHORIZE: http://localhost:9000/application/o/authorize/
+      # Container-facing: token exchange + userinfo are server-to-server.
+      OIDC_URL_TOKEN: http://authentik-server:9000/application/o/token/
+      OIDC_URL_USERINFO: http://authentik-server:9000/application/o/userinfo/
+      OIDC_CLIENT_ID: plane-local-dev
+      OIDC_CLIENT_SECRET: plane-local-dev-secret-do-not-use-in-prod
+      ENABLE_MAGIC_LINK_LOGIN: "0"
+      ENABLE_EMAIL_PASSWORD: "0"
+      ENABLE_SIGNUP: "1"
+    volumes:
+      - ./apps/api:/code
+      - ./dev/oidc:/dev-oidc:ro
+    working_dir: /code
+    depends_on:
+      oidc-db:
+        condition: service_healthy
+      oidc-redis:
+        condition: service_healthy
+      oidc-mq:
+        condition: service_healthy
+      oidc-minio:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        python manage.py migrate
+        python manage.py configure_instance
+        python manage.py shell < /dev-oidc/bootstrap_plane.py
+        exec python manage.py runserver 0.0.0.0:8000
+
+  authentik-db:
+    image: postgres:15.7-alpine
+    networks: [oidc_dev]
+    environment:
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: authentik
+      POSTGRES_DB: authentik
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U authentik -d authentik"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:2026.5.5
+    command: server
+    networks: [oidc_dev]
+    ports:
+      - "9000:9000"
+    environment:
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: authentik
+      AUTHENTIK_SECRET_KEY: oidc-dev-authentik-secret-key
+      AUTHENTIK_BOOTSTRAP_PASSWORD: admin-local-dev
+      AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@plane.local
+      AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    volumes:
+      - ./dev/oidc/authentik-blueprint.yaml:/blueprints/custom/plane-local-oidc.yaml:ro
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "ak", "healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:2026.5.5
+    command: worker
+    networks: [oidc_dev]
+    environment:
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: authentik
+      AUTHENTIK_SECRET_KEY: oidc-dev-authentik-secret-key
+      AUTHENTIK_BOOTSTRAP_PASSWORD: admin-local-dev
+      AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@plane.local
+      AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    volumes:
+      - ./dev/oidc/authentik-blueprint.yaml:/blueprints/custom/plane-local-oidc.yaml:ro
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+
+networks:
+  oidc_dev:
+    driver: bridge

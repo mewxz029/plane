@@ -1,0 +1,72 @@
+# PROTOTYPE / DEV ONLY — Authentik blueprint for local Plane OIDC testing.
+# Declaratively creates the OAuth2 provider + application with FIXED
+# client credentials so Plane's compose env can hardcode the matching values.
+# Never use these credentials outside local development.
+version: 1
+metadata:
+  name: plane-local-oidc
+  labels:
+    blueprints.goauthentik.io/instantiate: "true"
+entries:
+  # Authentik 2026.x's built-in email scope hardcodes email_verified: False.
+  # Plane's OIDC provider fails closed on that (account-takeover boundary),
+  # so this dev mapping asserts verified email. In production, verify emails
+  # in Authentik and map the real verification state here instead.
+  - model: authentik_providers_oauth2.scopemapping
+    identifiers:
+      name: plane-dev-email-verified
+    id: plane-dev-email-scope
+    attrs:
+      name: plane-dev-email-verified
+      scope_name: email
+      description: "Email with email_verified=true (dev only)"
+      expression: |
+        return {
+            "email": request.user.email,
+            "email_verified": True,
+        }
+  - model: authentik_providers_oauth2.oauth2provider
+    identifiers:
+      name: plane-local
+    id: plane-local-provider
+    attrs:
+      name: plane-local
+      client_type: confidential
+      client_id: plane-local-dev
+      client_secret: plane-local-dev-secret-do-not-use-in-prod
+      grant_types:
+        - authorization_code
+      authorization_flow:
+        !Find [
+          authentik_flows.flow,
+          [slug, default-provider-authorization-implicit-consent],
+        ]
+      invalidation_flow:
+        !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      redirect_uris:
+        - matching_mode: strict
+          url: http://localhost:8000/auth/oidc/callback/
+        - matching_mode: strict
+          url: http://localhost:8000/auth/spaces/oidc/callback/
+      property_mappings:
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-openid],
+          ]
+        - !KeyOf plane-dev-email-scope
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-profile],
+          ]
+      signing_key:
+        !Find [
+          authentik_crypto.certificatekeypair,
+          [name, authentik Self-signed Certificate],
+        ]
+  - model: authentik_core.application
+    identifiers:
+      slug: plane
+    attrs:
+      name: Plane
+      slug: plane
+      provider: !KeyOf plane-local-provider

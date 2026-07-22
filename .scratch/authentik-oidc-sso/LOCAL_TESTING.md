@@ -2,6 +2,34 @@
 
 How to test the OIDC integration locally with a self-hosted Authentik instance.
 
+## Quick path (recommended): one-command dev stack
+
+```bash
+docker compose -f docker-compose-oidc-dev.yml up --build
+```
+
+Everything is bootstrapped automatically — Plane infra (tmpfs, disposable), Plane API with the OIDC-only flag set, Authentik with a blueprint-provisioned OAuth2 provider, and admin users on both sides:
+
+| What           | URL                                      | Credentials                             |
+| -------------- | ---------------------------------------- | --------------------------------------- |
+| Plane API      | http://localhost:8000                    | —                                       |
+| Authentik      | http://localhost:9000                    | `akadmin` / `admin-local-dev`           |
+| Plane god-mode | http://localhost:3001 (needs `pnpm dev`) | `admin@plane.local` / `admin-local-dev` |
+
+Test the login: run `pnpm dev` for the web UI (localhost:3000) and click **Continue with Authentik**, or hit `http://localhost:8000/auth/oidc/` directly. Log in as `akadmin` / `admin-local-dev` — you land back in Plane with an auto-provisioned user.
+
+Tear down completely: `docker compose -f docker-compose-oidc-dev.yml down -v`
+
+Dev-stack files: `docker-compose-oidc-dev.yml`, `dev/oidc/authentik-blueprint.yaml` (provider with fixed client id/secret + dev-only `email_verified: true` scope mapping), `dev/oidc/bootstrap_plane.py` (instance + admin bootstrap).
+
+Notes learned building this (verified against Authentik 2026.5):
+
+- Authentik requires explicit `grant_types: [authorization_code]` on the provider — an empty list rejects authorize requests as "malformed".
+- Authentik's built-in `email` scope mapping hardcodes `email_verified: False`; Plane's strict fail-closed check rejects that login (`OAUTH_PROVIDER_UNVERIFIED_EMAIL`). The blueprint ships a dev-only mapping asserting `true`; in production, verify emails in Authentik and map the real state.
+- Split-horizon URLs work out of the box: `OIDC_URL_AUTHORIZE` is browser-facing (`localhost:9000`), `OIDC_URL_TOKEN`/`OIDC_URL_USERINFO` are container-facing (`authentik-server:9000`) — possible precisely because the three endpoints are separate config keys with no discovery fetch.
+
+## Manual path (own Authentik, local venv)
+
 ## Prerequisites
 
 - Docker + Docker Compose
